@@ -125,7 +125,12 @@ async def test_x_client_starts_unpriced_search_run_and_accepts_exhausted_dataset
 
 
 @pytest.mark.anyio
-async def test_x_client_maps_strict_zero_output_diagnostic_to_empty_posts() -> None:
+@pytest.mark.parametrize("has_diagnostic", [False, True])
+@pytest.mark.parametrize("reported_diagnostics", [0, 1])
+@pytest.mark.parametrize("zero_output_anomaly", [False, True])
+async def test_x_client_maps_zero_output_to_empty_posts(
+    has_diagnostic: bool, reported_diagnostics: int, zero_output_anomaly: bool
+) -> None:
     diagnostic = {
         "actor": "xquik/x-tweet-scraper",
         "id": "diag:zero-output:synthetic",
@@ -138,16 +143,16 @@ async def test_x_client_maps_strict_zero_output_diagnostic_to_empty_posts() -> N
         if request.url.path == f"/v2/acts/{APIFY_X_ACTOR}/runs":
             return httpx2.Response(201, json=_run())
         if request.url.path.endswith("/records/run-report"):
-            return httpx2.Response(
-                200,
-                json=_report(
-                    outcome="zero-output",
-                    completion_reason="zero_output",
-                    real_rows=0,
-                    diagnostic_rows=1,
-                ),
+            report = _report(
+                outcome="zero-output",
+                completion_reason="zero_output",
+                real_rows=0,
+                diagnostic_rows=reported_diagnostics,
             )
-        return httpx2.Response(200, json=[diagnostic])
+            if zero_output_anomaly:
+                report["anomalyCounts"] = {"zero-output-run": 1}
+            return httpx2.Response(200, json=report)
+        return httpx2.Response(200, json=[diagnostic] if has_diagnostic else [])
 
     client = ApifyXClient(
         "synthetic-token",
@@ -165,6 +170,46 @@ async def test_x_client_maps_strict_zero_output_diagnostic_to_empty_posts() -> N
 
     assert posts == ()
     await client.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "case",
+    ["failed_subtarget", "upstream_error", "reported_posts", "actual_post"],
+)
+async def test_x_client_does_not_hide_errors_as_zero_output(case: str) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == f"/v2/acts/{APIFY_X_ACTOR}/runs":
+            return httpx2.Response(201, json=_run())
+        if request.url.path.endswith("/records/run-report"):
+            report = _report(
+                outcome="zero-output",
+                completion_reason="zero_output",
+                real_rows=1 if case == "reported_posts" else 0,
+                diagnostic_rows=1,
+                failed_subtargets=1 if case == "failed_subtarget" else 0,
+            )
+            report["anomalyCounts"] = (
+                {"zero-output-run": 1, "non-retryable-http-error": 1}
+                if case == "upstream_error"
+                else {"zero-output-run": 1}
+            )
+            return httpx2.Response(200, json=report)
+        return httpx2.Response(200, json=[_POST] if case == "actual_post" else [])
+
+    async with ApifyXClient(
+        "synthetic-token",
+        HttpClientConfig(base_url="https://api.apify.test"),
+        transport=httpx2.MockTransport(handler),
+    ) as client:
+        with pytest.raises(ApifyError):
+            _ = await client.collect_posts(
+                ApifyXPostInput(
+                    "https://x.com/synthetic_ada/",
+                    date(2026, 8, 17),
+                    date(2026, 8, 20),
+                )
+            )
 
 
 @pytest.mark.anyio

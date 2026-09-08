@@ -127,9 +127,17 @@ class ApifyXClient:
             )
         values = await self._runner.download_dataset(dataset_id)
         posts, diagnostics = _parse_dataset(values)
-        _validate_counts(report, len(posts), len(diagnostics), len(values))
-        if posts or len(diagnostics) != 1:
+        # Xquik may count a zero-output diagnostic without storing it.
+        results = report.results
+        if (
+            posts
+            or len(diagnostics) > 1
+            or results.real_rows != 0
+            or results.diagnostic_rows not in {0, 1}
+            or results.total_pushed != results.diagnostic_rows
+        ):
             raise ApifyError(ApifyErrorCategory.SCHEMA, run_accepted=True)
+        _LOGGER.info("provider.x.no_updates", posts=0)
         return ()
 
     async def _report(self, store_id: str) -> ApifyXRunReport:
@@ -154,7 +162,11 @@ def _completion(report: ApifyXRunReport) -> _Completion:
         report.outcome == "zero-output"
         and results.completion_reason == "zero_output"
         and results.failed_subtargets == 0
-        and not any(report.anomaly_counts.values())
+        and not any(
+            count
+            for name, count in report.anomaly_counts.items()
+            if name != "zero-output-run"
+        )
     ):
         return _Completion.ZERO_OUTPUT
     raise ApifyError(ApifyErrorCategory.INCOMPLETE, run_accepted=True)
