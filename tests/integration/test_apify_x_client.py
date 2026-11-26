@@ -186,6 +186,43 @@ async def test_x_client_maps_zero_output_to_empty_posts(
 
 
 @pytest.mark.anyio
+async def test_x_client_accepts_empty_window_with_diagnostic_kept_outside_dataset() -> (
+    None
+):
+    # Shape observed from Xquik 1.12.455: the diagnostic is stored in a separate
+    # key-value record, so it is counted but not pushed to the dataset.
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == f"/v2/acts/{APIFY_X_ACTOR}/runs":
+            return httpx2.Response(201, json=_run())
+        if request.url.path.endswith("/records/run-report"):
+            report = _report(
+                outcome="zero-output",
+                completion_reason="window_empty",
+                real_rows=0,
+                diagnostic_rows=1,
+            )
+            results = report["results"]
+            assert isinstance(results, dict)
+            results["totalPushed"] = 0
+            report["anomalyCounts"] = {"zero-output-run": 1}
+            return httpx2.Response(200, json=report)
+        return httpx2.Response(200, json=[])
+
+    async with ApifyXClient(
+        "synthetic-token",
+        HttpClientConfig(base_url="https://api.apify.test"),
+        transport=httpx2.MockTransport(handler),
+    ) as client:
+        posts = await client.collect_posts(
+            ApifyXPostInput(
+                "https://x.com/synthetic_ada/", date(2026, 11, 23), date(2026, 11, 26)
+            )
+        )
+
+    assert posts == ()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "case",
     ["failed_subtarget", "upstream_error", "reported_posts", "actual_post"],

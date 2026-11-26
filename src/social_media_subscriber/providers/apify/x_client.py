@@ -127,14 +127,15 @@ class ApifyXClient:
             )
         values = await self._runner.download_dataset(dataset_id)
         posts, diagnostics = _parse_dataset(values)
-        # Xquik may count a zero-output diagnostic without storing it.
+        # Xquik may count a zero-output diagnostic without storing it in the
+        # dataset; newer builds keep it in a separate record and push nothing.
         results = report.results
         if (
             posts
             or len(diagnostics) > 1
             or results.real_rows != 0
             or results.diagnostic_rows not in {0, 1}
-            or results.total_pushed != results.diagnostic_rows
+            or results.total_pushed not in {len(values), results.diagnostic_rows}
         ):
             raise ApifyError(ApifyErrorCategory.SCHEMA, run_accepted=True)
         _LOGGER.info("provider.x.no_updates", posts=0)
