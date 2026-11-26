@@ -31,6 +31,9 @@ class ApifyXPostInput:
         locator = parse_x_locator(self.profile_url)
         handle = locator.canonical_url.removeprefix("https://x.com/").removesuffix("/")
         output: ActorInput = {
+            # Xquik skips run-report for small clean runs unless asked; the
+            # client needs it to tell an empty window from a failed run.
+            "alwaysSaveRunRecords": True,
             "outputVariant": "rich",
             "fieldStyle": "camelCase",
             "outputPreset": "nested",

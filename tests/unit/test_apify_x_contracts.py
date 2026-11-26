@@ -48,6 +48,7 @@ def test_x_incremental_request_uses_exact_bounded_latest_search_contract() -> No
     )
 
     assert request.as_json() == {
+        "alwaysSaveRunRecords": True,
         "fieldStyle": "camelCase",
         "mode": "search",
         "outputPreset": "nested",
@@ -66,6 +67,7 @@ def test_x_history_request_uses_exact_unbounded_profile_replies_contract() -> No
     )
 
     assert request.as_json() == {
+        "alwaysSaveRunRecords": True,
         "fieldStyle": "camelCase",
         "mode": "profileReplies",
         "outputPreset": "nested",

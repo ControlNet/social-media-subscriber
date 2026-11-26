@@ -298,7 +298,9 @@ results may be incomplete; acceptance does not establish historical coverage.
 Exact report/dataset row counts, Post schemas, and Account ownership are still
 validated, and mixed diagnostic rows are rejected. An empty dataset is accepted
 for `pagination_safety_limit` only without anomalies or failed subtargets; a
-strict zero-output report and its single diagnostic also map to an empty result.
+clean `window_empty` or `zero_output` report with no Posts also maps to an empty
+result. Requests set `alwaysSaveRunRecords: true` because Xquik otherwise skips
+`run-report` for small clean runs.
 Other incomplete empty results fail the Account attempt. An accepted paid run
 does not fail over to another token or provider after a later report, dataset,
 or schema failure.

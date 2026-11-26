@@ -148,19 +148,16 @@ class ApifyXClient:
             raise ApifyError(ApifyErrorCategory.SCHEMA, run_accepted=True) from None
 
 
+_EMPTY_WINDOW_REASONS: Final = frozenset({"zero_output", "window_empty"})
+
+
 def _completion(report: ApifyXRunReport) -> _Completion:
     results = report.results
-    if report.outcome in {"complete", "partial"}:
-        if (
-            results.completion_reason == "source_exhausted"
-            and results.failed_subtargets == 0
-            and not any(report.anomaly_counts.values())
-        ):
-            return _Completion.COMPLETE
-        return _Completion.BEST_EFFORT
+    # Xquik ends a proven-empty window as window_empty (zero_output before
+    # 2026-11-23), with outcome zero-output or complete.
     if (
-        report.outcome == "zero-output"
-        and results.completion_reason == "zero_output"
+        report.outcome in {"zero-output", "complete"}
+        and results.completion_reason in _EMPTY_WINDOW_REASONS
         and results.failed_subtargets == 0
         and not any(
             count
@@ -169,6 +166,14 @@ def _completion(report: ApifyXRunReport) -> _Completion:
         )
     ):
         return _Completion.ZERO_OUTPUT
+    if report.outcome in {"complete", "partial"}:
+        if (
+            results.completion_reason == "source_exhausted"
+            and results.failed_subtargets == 0
+            and not any(report.anomaly_counts.values())
+        ):
+            return _Completion.COMPLETE
+        return _Completion.BEST_EFFORT
     raise ApifyError(ApifyErrorCategory.INCOMPLETE, run_accepted=True)
 
 

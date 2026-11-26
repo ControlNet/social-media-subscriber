@@ -242,7 +242,10 @@ completeness guarantee.
 The run request also omits `maxTotalChargeUsd`; pricing and budget approval are
 operational controls rather than client-side truncation mechanisms. Xquik
 1.12.65 and later store their completion report under `run-report` and may use
-`outcome=partial` even when a selected route finishes normally.
+`outcome=partial` even when a selected route finishes normally. Since about
+September 2026, Xquik skips `run-report` for small clean runs and empty runs, so
+every request sets `alwaysSaveRunRecords: true`. A missing report is still an
+accepted-run failure.
 For a succeeded Actor run, the adapter accepts valid Posts with
 `outcome=complete` or `outcome=partial` regardless of completion reason,
 reported anomalies, or failed subtargets. Budget limits and upstream failures
@@ -252,8 +255,11 @@ anomaly counts; it does not guarantee complete historical coverage.
 Report counts must still exactly match the downloaded dataset, and mixed
 diagnostic rows are rejected. Schema and Account ownership validation remain
 unchanged. An empty dataset is accepted for `pagination_safety_limit` only
-without anomalies or failed subtargets. A clean `zero-output` report plus its
-single diagnostic also maps to an empty Post tuple. Other empty or invalid
+without anomalies or failed subtargets. A clean empty-window report also maps
+to an empty Post tuple: completion reason `window_empty` (Xquik's name since
+2026-11-23) or `zero_output`, outcome `zero-output` or `complete`, no failed
+subtargets, no anomaly other than `zero-output-run`, no Posts, and at most one
+diagnostic row. Other empty or invalid
 results remain accepted-run failures, so the Router does not start a second
 paid fallback.
 Rich tweet content remains open after recursive credential and transport-field

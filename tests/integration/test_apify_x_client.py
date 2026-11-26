@@ -112,6 +112,7 @@ async def test_x_client_starts_unpriced_search_run_and_accepts_exhausted_dataset
     assert start.url.params["waitForFinish"] == "0"
     assert "maxTotalChargeUsd" not in start.url.params
     assert json.loads(start.content) == {
+        "alwaysSaveRunRecords": True,
         "fieldStyle": "camelCase",
         "mode": "search",
         "outputPreset": "nested",
@@ -128,8 +129,20 @@ async def test_x_client_starts_unpriced_search_run_and_accepts_exhausted_dataset
 @pytest.mark.parametrize("has_diagnostic", [False, True])
 @pytest.mark.parametrize("reported_diagnostics", [0, 1])
 @pytest.mark.parametrize("zero_output_anomaly", [False, True])
+@pytest.mark.parametrize(
+    ("outcome", "completion_reason"),
+    [
+        ("zero-output", "zero_output"),
+        ("zero-output", "window_empty"),
+        ("complete", "window_empty"),
+    ],
+)
 async def test_x_client_maps_zero_output_to_empty_posts(
-    has_diagnostic: bool, reported_diagnostics: int, zero_output_anomaly: bool
+    has_diagnostic: bool,
+    reported_diagnostics: int,
+    zero_output_anomaly: bool,
+    outcome: str,
+    completion_reason: str,
 ) -> None:
     diagnostic = {
         "actor": "xquik/x-tweet-scraper",
@@ -144,8 +157,8 @@ async def test_x_client_maps_zero_output_to_empty_posts(
             return httpx2.Response(201, json=_run())
         if request.url.path.endswith("/records/run-report"):
             report = _report(
-                outcome="zero-output",
-                completion_reason="zero_output",
+                outcome=outcome,
+                completion_reason=completion_reason,
                 real_rows=0,
                 diagnostic_rows=reported_diagnostics,
             )
@@ -177,14 +190,17 @@ async def test_x_client_maps_zero_output_to_empty_posts(
     "case",
     ["failed_subtarget", "upstream_error", "reported_posts", "actual_post"],
 )
-async def test_x_client_does_not_hide_errors_as_zero_output(case: str) -> None:
+@pytest.mark.parametrize("completion_reason", ["zero_output", "window_empty"])
+async def test_x_client_does_not_hide_errors_as_zero_output(
+    case: str, completion_reason: str
+) -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == f"/v2/acts/{APIFY_X_ACTOR}/runs":
             return httpx2.Response(201, json=_run())
         if request.url.path.endswith("/records/run-report"):
             report = _report(
                 outcome="zero-output",
-                completion_reason="zero_output",
+                completion_reason=completion_reason,
                 real_rows=1 if case == "reported_posts" else 0,
                 diagnostic_rows=1,
                 failed_subtargets=1 if case == "failed_subtarget" else 0,
