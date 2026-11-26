@@ -130,6 +130,15 @@ pixi install --locked
 pixi run subscriber --help
 ```
 
+To remove a post you deleted on LinkedIn or X, together with its media:
+
+```sh
+docker compose exec --user 1000:1000 subscriber \
+  python -m social_media_subscriber delete-post --state-dir /state x:post:1890123456789012345
+```
+
+For the `dist` branch, see the [operations guide](docs/operations.md#removing-posts-deleted-on-linkedin-or-x).
+
 For development checks:
 
 ```sh

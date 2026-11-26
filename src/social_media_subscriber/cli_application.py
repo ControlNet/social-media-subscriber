@@ -13,6 +13,10 @@ from social_media_subscriber.application.collect import (
     CollectionRequest,
     collect_snapshot,
 )
+from social_media_subscriber.application.post_deletion import (
+    PostDeletionResult,
+    delete_posts_to_output,
+)
 from social_media_subscriber.application.x_media_backfill import (
     XMediaBackfillCommand,
     XMediaBackfillResult,
@@ -31,6 +35,7 @@ from social_media_subscriber.publishing.process import (
     GitRunner,
     run_git,
 )
+from social_media_subscriber.service.local import delete_posts_local
 from social_media_subscriber.storage.repository import (
     SnapshotIntegrityCategory,
     SnapshotIntegrityError,
@@ -57,6 +62,16 @@ class PublicationCommand:
     source_repository: Path
 
 
+@dataclass(frozen=True, slots=True)
+class PostDeletionCommand:
+    """Posts to remove, written either to a new candidate or in place."""
+
+    snapshot: Path
+    selectors: tuple[str, ...]
+    output: Path | None = None
+    state_dir: Path | None = None
+
+
 class CliApplication(Protocol):
     """Expose command operations without leaking provider-specific inputs."""
 
@@ -78,6 +93,14 @@ class XMediaCliApplication(Protocol):
 
     def enrich_x_media(self, command: XMediaBackfillCommand) -> XMediaBackfillResult:
         """Build a complete media-enriched snapshot candidate."""
+        ...
+
+
+class PostDeletionCliApplication(Protocol):
+    """Additional CLI capability for removing upstream-deleted posts."""
+
+    def delete_posts(self, command: PostDeletionCommand) -> PostDeletionResult | None:
+        """Remove posts; return None when another local worker holds the lock."""
         ...
 
 
@@ -143,6 +166,18 @@ class DefaultCliApplication:
     def enrich_x_media(self, command: XMediaBackfillCommand) -> XMediaBackfillResult:
         """Run snapshot enrichment through AnyIO at the synchronous boundary."""
         return anyio.run(backfill_x_media, command)
+
+    def delete_posts(self, command: PostDeletionCommand) -> PostDeletionResult | None:
+        """Write a dist candidate, or update a local directory under its lock."""
+        if command.output is not None:
+            return delete_posts_to_output(
+                command.snapshot, command.output, command.selectors
+            )
+        if command.state_dir is None:
+            raise ValueError
+        return delete_posts_local(
+            command.snapshot, command.state_dir, command.selectors
+        )
 
 
 def _checked_git(runner: GitRunner, cwd: Path, arguments: tuple[str, ...]) -> str:

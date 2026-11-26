@@ -35,8 +35,8 @@ pixi run verify
 ```
 
 Expected signals: install resolves the locked environment; help lists exactly
-`collect`, `enrich-x-media`, `verify-snapshot`, `publish-dist`, `refresh-local`, and
-`serve`; schema check leaves no schema
+`collect`, `enrich-x-media`, `delete-post`, `verify-snapshot`, `publish-dist`,
+`refresh-local`, and `serve`; schema check leaves no schema
 diff; and `verify` exits `0`. If `schemas-check` reports a diff, do not discard
 it blindly—inspect it and either regenerate/commit the intended contract change
 or restore the known-good worktree according to your normal review process.
@@ -358,6 +358,102 @@ unexpected internal failure and produces no valid candidate. The command never
 publishes. Review the counts and candidate according to policy, then use the
 normal leased `publish-dist` procedure only under separate publication
 authority.
+
+## Removing posts deleted on LinkedIn or X
+
+The collector only adds and updates posts. When you delete a post on LinkedIn
+or X, remove it from the snapshot with `delete-post`. The command removes:
+
+- the post record and its entry in `posts.json`;
+- every media file under `media/{platform}/{platform_post_id}/`;
+- the post's `pending_media` and `failed_media` entries in `state.json`.
+
+The Account and its collection timestamp stay. The new snapshot is written
+through `SnapshotRepository`, so `posts.json` and the record layout are exactly
+what a collection run would produce.
+
+Name each post by its Post ID from `posts.json` or the post records, such as
+`linkedin:post:7351234567890123456` or `x:post:1890123456789012345`, or by its
+URL. X status URLs match by status number, so `x.com`, `twitter.com`, and an old
+handle all work. A LinkedIn URL must be the stored
+`https://www.linkedin.com/feed/update/urn:li:activity:<id>/` form, with or
+without the trailing slash or query string; for `/posts/...` share links, use
+the Post ID instead. Several posts can be removed in one call. If any argument
+matches no post, nothing changes and the command exits `2`, naming the
+unmatched argument positions on standard error.
+
+Deletion is not remembered. If the post is still public and inside the next
+collection window, the next run adds it back, so delete it upstream first.
+
+### GitHub Actions (`dist` branch)
+
+Build a new candidate from the current `dist` snapshot, verify it, and publish
+it with the same lease the workflow uses. Run this from a checkout of this
+repository with push access to `dist`. Snapshot writes require an owner-only
+parent directory, hence `umask 077`:
+
+```sh
+umask 077
+expected_sha="$(git ls-remote --heads origin refs/heads/dist | cut -f1)"
+work="$(mktemp -d)"
+git -C "$work" init --quiet
+git -C "$work" fetch --quiet --depth=1 "$(git remote get-url origin)" "$expected_sha"
+git -C "$work" read-tree "$expected_sha"
+git -C "$work" checkout-index --all --prefix="$work/previous/"
+pixi run subscriber verify-snapshot "$work/previous"
+pixi run subscriber delete-post \
+  --snapshot "$work/previous" \
+  --output "$work/candidate" \
+  x:post:1890123456789012345
+pixi run subscriber verify-snapshot "$work/candidate"
+pixi run subscriber publish-dist \
+  --snapshot "$work/candidate" \
+  --remote origin \
+  --branch dist \
+  --expected-sha "$expected_sha"
+```
+
+`--snapshot` and `--output` must differ; the source is never modified. The
+report lists `removed_post_ids`, `removed_media_files`, `removed_media_entries`,
+and the candidate `digest`, which matches the following `verify-snapshot`
+digest. If the scheduled workflow publishes between the two steps,
+`publish-dist` exits `6`; start again from the new `dist` SHA. Remove the
+temporary directory with `rm -rf "$work"` afterwards.
+
+### Docker (`/data`)
+
+In Docker, the command updates `/data` in place. Run it as the `PUID:PGID` user
+so new files keep the volume's owner:
+
+```sh
+docker compose exec --user 1000:1000 subscriber \
+  python -m social_media_subscriber delete-post --state-dir /state \
+  x:post:1890123456789012345
+docker compose exec subscriber python -m social_media_subscriber verify-snapshot /data
+```
+
+It takes `/state/run.lock`, the lock used by scheduled and manual refreshes. If
+a refresh holds it, the command exits `75` and changes nothing; run it again
+later. It first finishes publishing a candidate left by an interrupted refresh.
+If `/state/work` still holds unfinished media work from an interrupted refresh,
+it exits `75`, because resuming that work later would restore the post; run
+`refresh-local` first, then delete.
+
+The command writes a JSON-only candidate to `/state/candidate`, publishes it
+into `/data` the same way a refresh does, and then removes the post's record,
+media directory, and any directories left empty. `posts.json` changes before
+the files are removed, so the website never lists a post whose record is
+missing. If the command is interrupted, the candidate stays in `/state`, and
+the next `delete-post` or `refresh-local` finishes the removal before doing
+anything else. The report's `digest` is `null`, as in a normal Docker refresh;
+`verify-snapshot /data` reads every media file and reports the full digest.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Posts removed and the result validated. |
+| `2` | No posts named, an argument matched no post, both or neither of `--output` and `--state-dir` given, or `--output` equal to `--snapshot`. |
+| `5` | The source snapshot failed validation, or writing failed. |
+| `75` | Docker mode only: the run lock is held, or a refresh left unfinished media work. |
 
 ## Snapshot verification and publication
 

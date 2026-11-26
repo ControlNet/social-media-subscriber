@@ -14,6 +14,9 @@ from pydantic import SecretStr, ValidationError
 from social_media_subscriber.application.collect import (
     CollectionRequest,
 )
+from social_media_subscriber.application.post_deletion import (
+    PostDeletionInputError,
+)
 from social_media_subscriber.application.results import (
     CollectionExitCode,
     CollectionResult,
@@ -27,6 +30,8 @@ from social_media_subscriber.cli_application import (
     DIST_BRANCH,
     CliApplication,
     DefaultCliApplication,
+    PostDeletionCliApplication,
+    PostDeletionCommand,
     PublicationCommand,
     XMediaCliApplication,
 )
@@ -40,7 +45,10 @@ from social_media_subscriber.publishing.git import (
 from social_media_subscriber.publishing.process import (
     GitCommandError,
 )
-from social_media_subscriber.service.local import refresh_local
+from social_media_subscriber.service.local import (
+    UnfinishedRefreshError,
+    refresh_local,
+)
 from social_media_subscriber.service.scheduler import ServiceSettings, serve
 from social_media_subscriber.settings import Settings
 from social_media_subscriber.storage.repository import (
@@ -88,6 +96,17 @@ class _XMediaBackfillReport(TypedDict):
     scanned_posts: int
 
 
+class _DeletePostReport(TypedDict):
+    account_count: int
+    command: str
+    digest: str | None
+    exit_code: int
+    post_count: int
+    removed_media_entries: int
+    removed_media_files: int
+    removed_post_ids: list[str]
+
+
 class _FailureReport(TypedDict):
     command: str
     error_category: str
@@ -99,8 +118,11 @@ type _MachineReport = (
     | _SnapshotReport
     | _PublishReport
     | _XMediaBackfillReport
+    | _DeletePostReport
     | _FailureReport
 )
+
+_EXIT_BUSY = 75
 
 
 def _emit(report: _MachineReport, summary: str) -> None:
@@ -159,6 +181,7 @@ def create_app(application: CliApplication | None = None) -> typer.Typer:
     app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
     _register_collect(app, service)
     _register_x_media_backfill(app, cast("XMediaCliApplication", service))
+    _register_post_deletion(app, cast("PostDeletionCliApplication", service))
     _register_verification(app, service)
     _register_publication(app, service)
     _register_local(app)
@@ -257,6 +280,78 @@ def _register_x_media_backfill(app: typer.Typer, service: XMediaCliApplication) 
         )
 
     _ = enrich_x_media_command
+
+
+def _delete_failure(category: str, exit_code: int, summary: str) -> Never:
+    _emit(
+        {"command": "delete-post", "error_category": category, "exit_code": exit_code},
+        summary,
+    )
+    raise typer.Exit(exit_code)
+
+
+def _register_post_deletion(
+    app: typer.Typer, service: PostDeletionCliApplication
+) -> None:
+    @app.command("delete-post")
+    def delete_post_command(
+        posts: Annotated[list[str], typer.Argument(metavar="POST_ID_OR_URL...")],
+        snapshot: Annotated[Path, typer.Option("--snapshot")] = _DATA_DIRECTORY,
+        output: Annotated[Path | None, typer.Option("--output")] = None,
+        state_dir: Annotated[Path | None, typer.Option("--state-dir")] = None,
+    ) -> None:
+        """Remove posts deleted on LinkedIn or X, with their media and retries.
+
+        Use --output to write a new candidate for publish-dist, or --state-dir
+        to update a local snapshot in place under the refresh lock.
+        """
+        if (output is None) == (state_dir is None):
+            _delete_failure(
+                "input", 2, "Post deletion rejected: use either --output or --state-dir"
+            )
+        try:
+            result = service.delete_posts(
+                PostDeletionCommand(snapshot, tuple(posts), output, state_dir)
+            )
+        except PostDeletionInputError as error:
+            positions = ",".join(str(item) for item in error.unmatched_positions)
+            detail = f"; unmatched argument(s): {positions}" if positions else ""
+            _delete_failure(
+                "input", 2, f"Post deletion rejected: {error.category}{detail}"
+            )
+        except UnfinishedRefreshError:
+            _delete_failure(
+                "busy",
+                _EXIT_BUSY,
+                "Post deletion skipped: run refresh-local to finish saved media work",
+            )
+        except SnapshotIntegrityError:
+            _delete_failure("integrity", 5, "Post deletion failed: integrity")
+        except Exception as error:  # noqa: BLE001, BROAD_EXCEPT_OK
+            log_exception(error)
+            _delete_failure("integrity", 5, "Post deletion failed: integrity")
+        if result is None:
+            _delete_failure(
+                "busy",
+                _EXIT_BUSY,
+                "Post deletion skipped: another worker holds the lock",
+            )
+        summary = result.summary
+        _emit(
+            {
+                "account_count": summary.account_count,
+                "command": "delete-post",
+                "digest": summary.digest,
+                "exit_code": 0,
+                "post_count": summary.post_count,
+                "removed_media_entries": result.media_entries,
+                "removed_media_files": result.media_files,
+                "removed_post_ids": list(result.post_ids),
+            },
+            f"Post deletion complete: removed={len(result.post_ids)}",
+        )
+
+    _ = delete_post_command
 
 
 def _register_collect(app: typer.Typer, service: CliApplication) -> None:

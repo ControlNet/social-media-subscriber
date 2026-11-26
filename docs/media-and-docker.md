@@ -156,6 +156,9 @@ docker compose exec subscriber python -m social_media_subscriber refresh-local
 ```
 
 Exit `75` means another worker holds the lock; no overlapping collection starts.
+`delete-post --state-dir /state` uses the same lock to remove posts you deleted
+on LinkedIn or X, together with their media and retry entries; see
+[Removing posts deleted on LinkedIn or X](operations.md#removing-posts-deleted-on-linkedin-or-x).
 There is no per-video encoding deadline or default whole-worker deadline. If an
 explicit positive `WORKER_TIMEOUT_SECONDS` is set, timeout exits `124`. Set an old
 deployment's `7200` value to `0` to disable its previous limit. Shutdown still
@@ -203,7 +206,10 @@ codec auto-detection is not a guarantee of respecting a VM/container CPU quota.
 Completed candidates are replayed after interrupted publication. Media publishes
 first, then records and indexes, with business state last. Publication is per-file
 atomic, not a transaction across all JSON files. Interrupted temporary files use
-reserved `.publishing-*` names and are removed during candidate replay.
+reserved `.publishing-*` names and are removed during candidate replay. After the
+indexes are written, publication removes record files and `media/{platform}/{post_id}/`
+directories of posts that are no longer in the candidate. Only `delete-post`
+produces such a candidate, because collection keeps every previous post.
 
 Allow disk space in `/state` for candidate JSON and newly archived media, plus
 temporary conversion input/output. Normal Docker refreshes check media paths,

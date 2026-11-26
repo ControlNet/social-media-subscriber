@@ -128,6 +128,7 @@ def test_help_exposes_only_approved_public_inputs() -> None:
     assert {
         "collect",
         "enrich-x-media",
+        "delete-post",
         "verify-snapshot",
         "publish-dist",
     } <= set(root_help.split())
