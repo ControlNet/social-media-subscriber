@@ -182,3 +182,32 @@ def test_interrupted_local_deletion_is_finished_by_the_next_refresh(
     assert not _record(public, "linkedin", "linkedin:post:1").exists()
     assert not (public / "media/linkedin/1").exists()
     assert _post_ids(public) == ["linkedin:post:2", "x:post:7"]
+
+
+def test_interrupted_local_deletion_is_finished_by_the_next_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    public = tmp_path / "public"
+    _ = seed_snapshot(public)
+    private = tmp_path / "private"
+    atomic_file = local_publisher.atomic_file
+
+    def interrupted(
+        root: Path, relative: Path, payload: FilePayload, *, immutable: bool = False
+    ) -> None:
+        atomic_file(root, relative, payload, immutable=immutable)
+        if relative == Path("posts.json"):
+            message = "synthetic publication interruption"
+            raise OSError(message)
+
+    with monkeypatch.context() as crash:
+        crash.setattr(local_publisher, "atomic_file", interrupted)
+        with pytest.raises(OSError, match="synthetic publication interruption"):
+            _ = local.delete_posts_local(public, private, ("linkedin:post:1",))
+
+    result = local.delete_posts_local(public, private, ("x:post:7",))
+
+    assert result is not None
+    assert not _record(public, "linkedin", "linkedin:post:1").exists()
+    assert not (public / "media/linkedin/1").exists()
+    assert _post_ids(public) == ["linkedin:post:2"]
